@@ -24,7 +24,10 @@ from pathlib import Path
 # ---------------------------------------------------------------- config
 FR24_TOKEN = os.environ.get("FR24_SANDBOX_TOKEN") or "01a253e5-df6d-71d2-93ed-eada8a3131b0|rI8TeDhUps3RNlSHmYZzeSbGidBbRBlCteMFzEfa78237e84"  # sandbox key; env var overrides it
 FR24_USE_SANDBOX = os.environ.get("FR24_USE_SANDBOX", "1") != "0"
-FR24_BASE = "https://fr24api.flightradar24.com/api" + ("/sandbox" if FR24_USE_SANDBOX else "")
+FR24_BASE = "https://fr24api.flightradar24.com/api"
+# A sandbox key returns static sample data from the normal URLs; older docs also mention a
+# /sandbox path prefix. In sandbox mode we try the normal URL first, then the prefixed one.
+FR24_BASES = [FR24_BASE, FR24_BASE + "/sandbox"] if FR24_USE_SANDBOX else [FR24_BASE]
 # north,south,west,east - the sandbox returns static data whatever you pick
 RADAR_BOUNDS = os.environ.get("RADAR_BOUNDS", "42.473,37.331,-10.014,-2.0")
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -71,24 +74,33 @@ def fetch_radar():
     now = time.time()
     if _radar_cache["body"] and now - _radar_cache["at"] < RADAR_TTL:
         return _radar_cache["body"]
-    url = f"{FR24_BASE}/live/flight-positions/full?" + urllib.parse.urlencode({"bounds": RADAR_BOUNDS})
-    req = urllib.request.Request(url, headers={
+    query = urllib.parse.urlencode({"bounds": RADAR_BOUNDS})
+    headers = {
         "Accept": "application/json",
         "Accept-Version": "v1",
         "Authorization": f"Bearer {FR24_TOKEN.strip()}",
         "User-Agent": "GoRamp/1.0 (+python)",
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=10) as res:
-            body = json.load(res)
-    except urllib.error.HTTPError as exc:
+    }
+    body = None
+    error = "Could not reach Flightradar24."
+    for base in FR24_BASES:
+        req = urllib.request.Request(f"{base}/live/flight-positions/full?{query}", headers=headers)
         try:
-            detail = exc.read().decode("utf-8", "replace")[:300]
-        except Exception:
-            detail = ""
-        return {"error": f"Flightradar24 returned HTTP {exc.code}. {detail}".strip()}
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return {"error": "Could not reach Flightradar24."}
+            with urllib.request.urlopen(req, timeout=10) as res:
+                body = json.load(res)
+            break
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+            except Exception:
+                detail = ""
+            error = f"Flightradar24 returned HTTP {exc.code}. {detail}".strip()
+            if exc.code != 404:
+                return {"error": error}
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            return {"error": "Could not reach Flightradar24."}
+    if body is None:
+        return {"error": error}
     _radar_cache.update(at=now, body=body)
     return body
 
