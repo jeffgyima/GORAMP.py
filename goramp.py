@@ -75,13 +75,18 @@ def fetch_radar():
     req = urllib.request.Request(url, headers={
         "Accept": "application/json",
         "Accept-Version": "v1",
-        "Authorization": f"Bearer {FR24_TOKEN}",
+        "Authorization": f"Bearer {FR24_TOKEN.strip()}",
+        "User-Agent": "GoRamp/1.0 (+python)",
     })
     try:
         with urllib.request.urlopen(req, timeout=10) as res:
             body = json.load(res)
     except urllib.error.HTTPError as exc:
-        return {"error": f"Flightradar24 returned HTTP {exc.code}. Check your token."}
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            detail = ""
+        return {"error": f"Flightradar24 returned HTTP {exc.code}. {detail}".strip()}
     except (urllib.error.URLError, TimeoutError, ValueError):
         return {"error": "Could not reach Flightradar24."}
     _radar_cache.update(at=now, body=body)
